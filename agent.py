@@ -6,6 +6,8 @@ import os
 from openai import OpenAI
 from tools import get_schemas, execute
 from permissions import PermissionManager
+from context import (truncate_tool_result, clear_old_tool_results, compact,
+                     save_session, load_session)
 
 client = OpenAI(
     api_key=os.environ["API_KEY"],
@@ -13,7 +15,14 @@ client = OpenAI(
 )
 MODEL = os.environ.get("MODEL", "deepseek-flash")
 MAX_STEPS = 20  # 防止死循环：Agent 最多转 20 圈
+
 perms = PermissionManager()
+
+# 这两个是演示用的小值，方便你复现。实际按模型窗口的比例来设。
+SOFT_LIMIT = 16000   # 超过：清理旧工具结果
+HARD_LIMIT = 24000   # 超过：摘要压缩
+
+usage = {"prompt_tokens": 0}   # 上一次调用的真实 token 数（第 6 课会收进 Session）
 
 SYSTEM = (
     "你是一个能操作本地文件和命令行的编程助手。"
@@ -67,7 +76,6 @@ SYSTEM = (
 # ]
 #endregion
 
-#把第二课主循环
 def handle_call(call, perms):
     """解析参数 → 权限检查 → 执行。永远返回字符串。"""
     name = call.function.name
@@ -89,21 +97,28 @@ def handle_call(call, perms):
 #     ]
 # 第三课内容是：在工具调用之后到第二课工具执行之前，增加了权限检查。
 #endregion
+def _send_messages(messages):
+    response = client.chat.completions.create(
+        model=MODEL,
+        messages=messages,
+        tools=get_schemas(),
+        extra_body={"thinking": {"type": "disabled"}},
+    )
+    return response
+
 def run(user_input, messages):
     messages.append({"role": "user", "content": user_input})
-
-    def send_messages(messages):
-        response = client.chat.completions.create(
-            model=MODEL,
-            messages=messages,
-            tools=get_schemas(),
-            extra_body={"thinking": {"type": "disabled"}},
-        )
-        return response.choices[0].message
     for _ in range(MAX_STEPS):
-        #resp = client.chat.completions.create(model=MODEL, messages=messages, tools=TOOLS)
-        #msg = resp.choices[0].messageS
-        msg = send_messages(messages)
+        # 用上一次调用的真实 token 数，决定这一轮要不要处理
+        if usage["prompt_tokens"] > HARD_LIMIT:
+            messages[:] = compact(client, MODEL, messages) #上下文第 3 层
+        elif usage["prompt_tokens"] > SOFT_LIMIT:
+            clear_old_tool_results(messages) #上下文第 2 层
+
+        resp = _send_messages(messages)
+        usage["prompt_tokens"] = resp.usage.prompt_tokens if resp.usage else 0
+        print(f"   [prompt_tokens={usage['prompt_tokens']}]")
+        msg = resp.choices[0].message
         messages.append(msg.model_dump(exclude_none=True))
 
         # 模型没有要调用工具 = 它认为任务做完了，循环结束
@@ -114,15 +129,16 @@ def run(user_input, messages):
         for call in msg.tool_calls:
             print(f"\n\n{call.function.name}({call.function.arguments[:80]})")
             result = handle_call(call, perms)
-            messages.append({"role": "tool", "tool_call_id": call.id, "content": result})
+            messages.append({"role": "tool", "tool_call_id": call.id, "content": truncate_tool_result(result)}) #上下文第 1 层
 
     return "（达到最大步数，已停止）"
 
 # 入口函数，从第一课的一次性调用（带上任务参数，才执行一次），第二课变成了多轮对话（手动退出才结束程序）
 if __name__ == "__main__":
-    messages = [{"role": "system", "content": SYSTEM}]
+    messages = load_session("default") or [{"role": "system", "content": SYSTEM}]
     while True:
         q = input("你> ").strip()
         if q in ("exit", "quit"):
             break
         print("\n" + run(q, messages) + "\n")
+        save_session("default", messages)

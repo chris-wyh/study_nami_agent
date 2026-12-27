@@ -105,7 +105,7 @@ def edit_file(path, old, new):
 def run_shell(command, timeout=30):
     try:
         p = subprocess.run(command, shell=True, cwd=WORKSPACE,
-                           capture_output=True, text=True, timeout=timeout)
+                           capture_output=True, text=True, errors="replace", timeout=timeout) # 遇到无法解码的字节用 � 替换，而不是直接崩溃
     except subprocess.TimeoutExpired:
         return f"[超时] 命令执行超过 {timeout} 秒，已终止。"
     return f"[exit {p.returncode}]\n{p.stdout}{p.stderr}"
