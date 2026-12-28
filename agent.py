@@ -8,6 +8,7 @@ from tools import get_schemas, execute
 from permissions import PermissionManager
 from context import (truncate_tool_result, clear_old_tool_results, compact,
                      save_session, load_session)
+import skills # 导入即注册 load_skill，@tool 装饰器是在模块被导入时执行注册的, 不导入，load_skill 就不会出现在工具列表里。
 
 client = OpenAI(
     api_key=os.environ["API_KEY"],
@@ -16,18 +17,18 @@ client = OpenAI(
 MODEL = os.environ.get("MODEL", "deepseek-flash")
 MAX_STEPS = 20  # 防止死循环：Agent 最多转 20 圈
 
-perms = PermissionManager()
-
 # 这两个是演示用的小值，方便你复现。实际按模型窗口的比例来设。
 SOFT_LIMIT = 16000   # 超过：清理旧工具结果
 HARD_LIMIT = 24000   # 超过：摘要压缩
 
 usage = {"prompt_tokens": 0}   # 上一次调用的真实 token 数（第 6 课会收进 Session）
 
-SYSTEM = (
-    "你是一个能操作本地文件和命令行的编程助手。"
-    "需要时调用工具，完成任务后直接用文字总结，不要再调用工具。"
-)
+
+BASE_SYSTEM = ("你是一个能使用工具的助手，在用户的工作区内完成任务。"
+               "必要时调用工具，完成后用简洁的语言汇报结果。")
+
+def build_system():
+    return BASE_SYSTEM + skills.project_notes() + skills.skills_section()
 
 #region (第一课内容，已优化为单独tools工具)
 # # 三大基础工具 read\write\run 
@@ -106,7 +107,7 @@ def _send_messages(messages):
     )
     return response
 
-def run(user_input, messages):
+def run(user_input, messages, perms):
     messages.append({"role": "user", "content": user_input})
     for _ in range(MAX_STEPS):
         # 用上一次调用的真实 token 数，决定这一轮要不要处理
@@ -134,11 +135,17 @@ def run(user_input, messages):
     return "（达到最大步数，已停止）"
 
 # 入口函数，从第一课的一次性调用（带上任务参数，才执行一次），第二课变成了多轮对话（手动退出才结束程序）
-if __name__ == "__main__":
-    messages = load_session("default") or [{"role": "system", "content": SYSTEM}]
+def main():
+    messages = load_session("default") or [{"role": "system", "content": ""}]
+    messages[0] = {"role": "system", "content": build_system()}   # 加载会话后，每次用最新的技能列表（非实时），避免加了新技能后模型看到的还是旧的技能列表
+    perms = PermissionManager()
     while True:
         q = input("你> ").strip()
         if q in ("exit", "quit"):
             break
-        print("\n" + run(q, messages) + "\n")
+        print("\n" + run(q, messages, perms) + "\n")
         save_session("default", messages)
+
+
+if __name__ == "__main__":
+    main()

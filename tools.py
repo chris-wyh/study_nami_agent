@@ -15,12 +15,12 @@ TOOLS = {}          # 注册表：name -> {"schema": ..., "func": ...}
 #       1.原来工具登记只包含函数体，现在还包含对应工具说明。避免改函数的时候忘记改说明
 #       2.利用装饰器，使在添加工具函数时就填好工具信息，以同步完成工具登记，把原来需改三个部分的操作合并为一步的操作
 #       3.不再主循环里暴露任何工具函数的实际定义名字，只做分发
-def tool(name, desc, parameters):
+def tool(name, description, parameters):
     "装饰器：把一个函数注册为工具"
     def decorator(func):
         TOOLS[name] = {
             "schema": {"type": "function", "function": {
-                "name": name, "description": desc, "parameters": parameters}},
+                "name": name, "description": description, "parameters": parameters}},
             "func": func
         }
         return func #等价于 func(*args, **kwargs)

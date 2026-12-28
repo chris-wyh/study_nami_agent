@@ -10,7 +10,7 @@ from textwrap import indent
 
 # Agent 只允许碰这个目录。默认是启动时的当前目录。
 WORKSPACE = Path(os.environ.get("NAMI_WORKSPACE", os.getcwd())).resolve()
-
+SKILLS_DIR = WORKSPACE / "skills"
 
 
 class Risk(Enum):
@@ -22,6 +22,7 @@ class Risk(Enum):
 TOOL_RISK = {
     "list_dir": Risk.SAFE,
     "read_file": Risk.SAFE,
+    "load_skill": Risk.SAFE,
     "write_file": Risk.CONFIRM,
     "run_shell": Risk.CONFIRM,
     "fetch_url": Risk.CONFIRM,
@@ -100,8 +101,11 @@ class PermissionManager:
     def _hard_limits(self, name: str, args: dict) -> str | None:
         if name in ("read_file", "write_file", "list_dir", "edit_file"):
             path = args.get("path", ".")
-            if resolve_in_workspace(path) is None:
+            p = resolve_in_workspace(path)
+            if p is None:
                 return f"路径 {path!r} 在工作区 {WORKSPACE} 之外，禁止访问。"
+            if name == "write_file" and p.is_relative_to(SKILLS_DIR): # 注意 run_shell 依然可以改技能文件
+                return "技能目录是只读的，Agent 不能修改自己的技能。"
         if name == "run_shell":
             cmd = args.get("command", "")
             for pat in SHELL_DENY_PATTERNS:

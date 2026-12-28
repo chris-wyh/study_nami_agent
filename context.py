@@ -13,6 +13,7 @@ STATE_DIR = Path(os.environ.get("NAMI_STATE_DIR", Path(__file__).resolve().paren
 SESSION_DIR = STATE_DIR / "sessions"
 
 PLACEHOLDER = "[旧工具结果已清理，如需要请重新调用工具]"
+KEEP_PREFIXES = ("[skill]",)   # 以这些前缀开头的工具结果不清理
 
 SUMMARY_PROMPT = """你是对话摘要器。把下面这段 Agent 的历史对话压缩成摘要，要求：
 1. 保留：用户的目标、已完成的步骤、关键结论、重要的文件路径和参数、尚未解决的问题
@@ -24,7 +25,8 @@ SUMMARY_PROMPT = """你是对话摘要器。把下面这段 Agent 的历史对�
 # 最容易撑爆上下文的是工具结果
 # 简单分为三层处理：1.工具结果入库前截断 2.清理旧的工具结果 3.把早期对话压缩成摘要（切分新旧对话，旧对话提取后走llm压缩后再和最近对话拼接）
 # 再增加会话持久化
-# 注意：频繁改动前面的内容会让KV缓存失效，变贵，只在 token 数逼近上限时才动手
+# 注意：频繁改动前面的内容会让KV缓存失效，变贵，只在 token 数逼近上限时才动手。
+# 第四节课局限（不同厂商不同的策略）：1.摘要是有损的 2.只能在user消息处切，用户指令后的agent执行回合内没可切边界，只能靠1、2层兜底 3.上下文大小阈值是经验值 4.摘要会被反复摘要，信息会逐轮衰减。
 
 # 大文件、长命令输出，最好在进入 messages 之前就截断。保留头和尾，因为报错信息、命令结果通常在末尾。
 # tools的excute函数已经把结果截到 8000 字、只留开头。这里是进入 messages 前的第二道，更短，并且头尾都留。
@@ -36,7 +38,8 @@ def truncate_tool_result(text, limit=MAX_TOOL_CHARS):
 
 # 把旧的 tool 消息内容替换成占位符。只改 content，不要删消息。API 要求每个 tool_call_id 都有对应的 tool 消息，删掉会直接报错。
 def clear_old_tool_results(messages, keep=KEEP_RECENT_TOOL_RESULTS):
-    tool_idx = [i for i, m in enumerate(messages) if m["role"] == "tool"]
+    tool_idx = [i for i, m in enumerate(messages) 
+                if m["role"] == "tool" and not m["content"].startswith(KEEP_PREFIXES)]
     old = tool_idx[:-keep] if keep > 0 else tool_idx
     for i in old:
         messages[i]["content"] = PLACEHOLDER
